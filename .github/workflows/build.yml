@@ -1,4 +1,4 @@
-name: Build Noor Apps (All 5 Platforms)
+name: Build Noor Apps (Checked & Fixed)
 
 on:
   push:
@@ -19,7 +19,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -28,7 +28,6 @@ jobs:
           java-version: "21"
 
       - name: Install dependencies & sync Capacitor Android
-        shell: bash
         run: |
           test -f "www/index.html"
           if [ -f "package.json" ]; then
@@ -45,13 +44,15 @@ jobs:
           npx cap sync android
 
       - name: Build Android APK
-        shell: bash
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
           mkdir -p ../../apk-out
-          cp app/build/outputs/apk/debug/*.apk ../../apk-out/Noor-Android.apk
+          APK_FILE=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          test -n "$APK_FILE"
+          cp "$APK_FILE" ../../apk-out/Noor-Android.apk
+          ls -lh ../../apk-out/Noor-Android.apk
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
@@ -62,7 +63,6 @@ jobs:
   ios:
     name: iOS IPA
     runs-on: macos-latest
-    continue-on-error: true
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -70,10 +70,9 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Install dependencies & sync Capacitor iOS
-        shell: bash
         run: |
           test -f "www/index.html"
           if [ -f "package.json" ]; then
@@ -90,7 +89,6 @@ jobs:
           npx cap sync ios
 
       - name: Install CocoaPods
-        shell: bash
         run: |
           if [ -d "ios/App" ]; then
             cd ios/App && pod install --repo-update
@@ -98,99 +96,161 @@ jobs:
             cd ios && pod install --repo-update
           fi
 
-      - name: Archive and Export iOS IPA
-        shell: bash
+      - name: Build iOS App
+        run: |
+          xcodebuild -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/ios \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package Unsigned IPA
         run: |
           mkdir -p ipa-out Payload
-          if [ -d "ios/App/App.xcworkspace" ]; then
-            xcodebuild -workspace ios/App/App.xcworkspace \
-              -scheme App \
-              -configuration Release \
-              -sdk iphoneos \
-              -derivedDataPath build/ios \
-              CODE_SIGN_IDENTITY="" \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGNING_ALLOWED=NO \
-              build || true
-          fi
           APP_PATH=$(find build/ios/Build/Products/Release-iphoneos -name "*.app" -maxdepth 1 | head -n 1)
-          if [ -n "$APP_PATH" ] && [ -d "$APP_PATH" ]; then
-            cp -r "$APP_PATH" Payload/
-            zip -r ipa-out/Noor-iOS.ipa Payload
-          fi
+          test -n "$APP_PATH"
+          cp -R "$APP_PATH" Payload/
+          zip -r ipa-out/Noor-iOS.ipa Payload
+          ls -lh ipa-out/Noor-iOS.ipa
 
       - name: Upload iOS IPA
         uses: actions/upload-artifact@v4
         with:
           name: Noor-iOS-IPA
           path: ipa-out/Noor-iOS.ipa
-          if-no-files-found: ignore
 
-  windows:
-    name: Windows ZIP
+  desktop-unix:
+    name: Desktop (Mac & Linux ZIP)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            platform: mac
+            artifact_name: Noor-Mac-ZIP
+          - os: ubuntu-latest
+            platform: linux
+            artifact_name: Noor-Linux-ZIP
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Prepare main.js and package.json
+        run: |
+          test -f "www/index.html"
+          if [ ! -f "main.js" ]; then
+            cat << 'EOF' > main.js
+          const { app, BrowserWindow } = require("electron");
+          const path = require("path");
+          function createWindow() {
+            const win = new BrowserWindow({
+              width: 1200,
+              height: 800,
+              webPreferences: { contextIsolation: true }
+            });
+            win.loadFile(path.join(__dirname, "www", "index.html"));
+          }
+          app.whenReady().then(createWindow);
+          EOF
+          fi
+
+          cat << 'EOF' > prepare-pkg.js
+          const fs = require("fs");
+          let pkg = fs.existsSync("package.json") ? JSON.parse(fs.readFileSync("package.json", "utf8")) : {};
+          pkg.name = pkg.name || "noor-app";
+          pkg.version = pkg.version || "1.0.0";
+          pkg.main = pkg.main || "main.js";
+          pkg.build = {
+            appId: "com.noor.app",
+            productName: "Noor",
+            files: ["www/**/*", "main.js", "package.json"],
+            mac: { target: ["zip"] },
+            linux: { target: ["zip"] }
+          };
+          fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2));
+          EOF
+          node prepare-pkg.js
+          rm -f prepare-pkg.js
+
+      - name: Build Electron ZIP package (Mac/Linux)
+        run: |
+          npm install --no-save --no-audit --no-fund electron electron-builder
+          npx electron-builder --${{ matrix.platform }} --publish never
+          ls -lh dist/*.zip
+
+      - name: Upload Desktop ZIP Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: dist/*.zip
+
+  desktop-windows:
+    name: Desktop (Windows ZIP)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Package Windows bundle
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Prepare main.js and package.json (Windows)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist-pkg | Out-Null
-          if (Test-Path "www") { Copy-Item -Path "www" -Destination "dist-pkg/www" -Recurse -Force }
-          if (Test-Path "main.js") { Copy-Item -Path "main.js" -Destination "dist-pkg/" -Force }
-          if (Test-Path "package.json") { Copy-Item -Path "package.json" -Destination "dist-pkg/" -Force }
-          if (Test-Path "capacitor.config.json") { Copy-Item -Path "capacitor.config.json" -Destination "dist-pkg/" -Force }
-          Compress-Archive -Path "dist-pkg/*" -DestinationPath "Noor-Windows.zip" -Force
+          if (-not (Test-Path "www/index.html")) { throw "Missing www/index.html" }
+          if (-not (Test-Path "main.js")) {
+            @'
+          const { app, BrowserWindow } = require("electron");
+          const path = require("path");
+          function createWindow() {
+            const win = new BrowserWindow({
+              width: 1200,
+              height: 800,
+              webPreferences: { contextIsolation: true }
+            });
+            win.loadFile(path.join(__dirname, "www", "index.html"));
+          }
+          app.whenReady().then(createWindow);
+          '@ | Set-Content -Path "main.js" -Encoding UTF8
+          }
 
-      - name: Upload Windows ZIP
+          @'
+          const fs = require("fs");
+          let pkg = fs.existsSync("package.json") ? JSON.parse(fs.readFileSync("package.json", "utf8")) : {};
+          pkg.name = pkg.name || "noor-app";
+          pkg.version = pkg.version || "1.0.0";
+          pkg.main = pkg.main || "main.js";
+          pkg.build = {
+            appId: "com.noor.app",
+            productName: "Noor",
+            files: ["www/**/*", "main.js", "package.json"],
+            win: { target: ["zip"] }
+          };
+          fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2));
+          '@ | Set-Content -Path "prepare-pkg.js" -Encoding UTF8
+          node prepare-pkg.js
+          Remove-Item "prepare-pkg.js" -Force
+
+      - name: Build Electron ZIP package (Windows)
+        shell: pwsh
+        run: |
+          npm install --no-save --no-audit --no-fund electron electron-builder
+          npx electron-builder --win --publish never
+          Get-ChildItem dist\*.zip | Select-Object Name, Length
+
+      - name: Upload Windows ZIP Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Noor-Windows-ZIP
-          path: Noor-Windows.zip
-
-  mac:
-    name: Mac ZIP
-    runs-on: macos-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Package Mac bundle
-        shell: bash
-        run: |
-          mkdir -p dist-pkg
-          [ -d "www" ] && cp -R www dist-pkg/
-          [ -f "main.js" ] && cp main.js dist-pkg/
-          [ -f "package.json" ] && cp package.json dist-pkg/
-          [ -f "capacitor.config.json" ] && cp capacitor.config.json dist-pkg/
-          zip -r Noor-Mac.zip dist-pkg
-
-      - name: Upload Mac ZIP
-        uses: actions/upload-artifact@v4
-        with:
-          name: Noor-Mac-ZIP
-          path: Noor-Mac.zip
-
-  linux:
-    name: Linux ZIP
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Package Linux bundle
-        shell: bash
-        run: |
-          mkdir -p dist-pkg
-          [ -d "www" ] && cp -R www dist-pkg/
-          [ -f "main.js" ] && cp main.js dist-pkg/
-          [ -f "package.json" ] && cp package.json dist-pkg/
-          [ -f "capacitor.config.json" ] && cp capacitor.config.json dist-pkg/
-          zip -r Noor-Linux.zip dist-pkg
-
-      - name: Upload Linux ZIP
-        uses: actions/upload-artifact@v4
-        with:
-          name: Noor-Linux-ZIP
-          path: Noor-Linux.zip
+          path: dist/*.zip
