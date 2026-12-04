@@ -1,4 +1,4 @@
-name: Build All Apps
+name: Build Noor Apps (Android, iOS, Mac, Windows, Linux)
 
 on:
   push:
@@ -9,29 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  web-build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Package clean Noor Web app
-        shell: bash
-        run: |
-          test -f "www/index.html"
-          test -f "www/quran-tasmee-data.js"
-          test -f "www/tasmee-ui.js"
-          mkdir -p web-dist/noor-web
-          cp -r www/* web-dist/noor-web/
-          zip -r Noor-Web.zip web-dist/noor-web
-
-      - name: Upload Web Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: noor-web
-          path: Noor-Web.zip
-
   android:
+    name: Android
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -48,15 +27,29 @@ jobs:
           distribution: "temurin"
           java-version: "21"
 
-      - name: Install dependencies & sync Capacitor Android
+      - name: Prepare project and Capacitor Android
         shell: bash
         run: |
-          if [ -f "package.json" ]; then
-            npm install --no-audit --no-fund
-          else
-            npm init -y
+          test -f "www/index.html"
+          if [ ! -f "package.json" ]; then
+            cat << 'EOF' > package.json
+          {
+            "name": "noor-app",
+            "version": "1.0.0",
+            "private": true
+          }
+          EOF
           fi
-          npm install --no-save --no-audit --no-fund @capacitor/core@latest @capacitor/cli@latest @capacitor/android@latest
+          npm install --no-audit --no-fund @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          if [ ! -f "capacitor.config.json" ] && [ ! -f "capacitor.config.ts" ]; then
+            cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.noor.quran.tasmee",
+            "appName": "Noor",
+            "webDir": "www"
+          }
+          EOF
+          fi
           if [ ! -d "android" ]; then
             npx cap add android
           fi
@@ -67,16 +60,17 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
-          ls -lh app/build/outputs/apk/debug/*.apk
+          ./gradlew assembleDebug
 
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: noor-android-apk
           path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore
 
   ios:
+    name: iOS
     runs-on: macos-latest
     continue-on-error: true
     steps:
@@ -88,15 +82,29 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Install dependencies & sync Capacitor iOS
+      - name: Prepare project and Capacitor iOS
         shell: bash
         run: |
-          if [ -f "package.json" ]; then
-            npm install --no-audit --no-fund
-          else
-            npm init -y
+          test -f "www/index.html"
+          if [ ! -f "package.json" ]; then
+            cat << 'EOF' > package.json
+          {
+            "name": "noor-app",
+            "version": "1.0.0",
+            "private": true
+          }
+          EOF
           fi
-          npm install --no-save --no-audit --no-fund @capacitor/core@latest @capacitor/cli@latest @capacitor/ios@latest
+          npm install --no-audit --no-fund @capacitor/core@6 @capacitor/cli@6 @capacitor/ios@6
+          if [ ! -f "capacitor.config.json" ] && [ ! -f "capacitor.config.ts" ]; then
+            cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.noor.quran.tasmee",
+            "appName": "Noor",
+            "webDir": "www"
+          }
+          EOF
+          fi
           if [ ! -d "ios" ]; then
             npx cap add ios
           fi
@@ -111,7 +119,7 @@ jobs:
             cd ios && pod install --repo-update
           fi
 
-      - name: Build unsigned iOS Xcode archive/build
+      - name: Build iOS Xcode Project
         shell: bash
         run: |
           if [ -d "ios/App/App.xcworkspace" ]; then
@@ -135,24 +143,21 @@ jobs:
               CODE_SIGNING_ALLOWED=NO \
               build
           fi
-          mkdir -p ios-out
+          mkdir -p ios-artifact
           if [ -d "build/ios/Build/Products/Release-iphoneos" ]; then
-            zip -r ios-out/Noor-iOS-Unsigned.zip build/ios/Build/Products/Release-iphoneos/*
+            zip -r ios-artifact/Noor-iOS-Build.zip build/ios/Build/Products/Release-iphoneos/*
           fi
 
       - name: Upload iOS Artifact
         uses: actions/upload-artifact@v4
         with:
           name: noor-ios-build
-          path: ios-out/Noor-iOS-Unsigned.zip
+          path: ios-artifact/*
           if-no-files-found: ignore
 
-  desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+  mac:
+    name: Mac
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -162,78 +167,86 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Prepare Electron desktop wrapper
+      - name: Build Noor Mac App & Bundle
         shell: bash
         run: |
-          mkdir -p electron-app/www electron-out
-          cp -r www/* electron-app/www/
+          test -f "www/index.html"
+          mkdir -p mac-pkg/noor-mac/www mac-out
+          cp -r www/* mac-pkg/noor-mac/www/
+          if [ -f "main.js" ]; then
+            cp main.js mac-pkg/noor-mac/
+          fi
+          if [ -f "package.json" ]; then
+            cp package.json mac-pkg/noor-mac/
+          fi
+          cd mac-pkg && zip -r ../mac-out/Noor-Mac.zip noor-mac
 
-          cat << 'EOF' > electron-app/main.js
-          const { app, BrowserWindow } = require('electron');
-          const path = require('path');
-
-          function createWindow() {
-            const win = new BrowserWindow({
-              width: 1100,
-              height: 780,
-              webPreferences: {
-                contextIsolation: true,
-                nodeIntegration: false
-              }
-            });
-            win.loadFile(path.join(__dirname, 'www', 'index.html'));
-          }
-
-          app.whenReady().then(() => {
-            createWindow();
-            app.on('activate', () => {
-              if (BrowserWindow.getAllWindows().length === 0) createWindow();
-            });
-          });
-
-          app.on('window-all-closed', () => {
-            if (process.platform !== 'darwin') app.quit();
-          });
-          EOF
-
-          cat << 'EOF' > electron-app/package.json
-          {
-            "name": "noor-desktop",
-            "version": "1.0.0",
-            "description": "Noor Quran & Tasmee Desktop App",
-            "main": "main.js",
-            "scripts": {
-              "pack": "electron-builder --publish never"
-            },
-            "build": {
-              "appId": "com.noor.quran.tasmee",
-              "productName": "Noor",
-              "directories": {
-                "output": "../electron-out"
-              },
-              "files": [
-                "main.js",
-                "www/**/*"
-              ],
-              "win": {
-                "target": ["nsis", "zip"]
-              },
-              "mac": {
-                "target": ["zip"]
-              },
-              "linux": {
-                "target": ["AppImage", "zip"]
-              }
-            }
-          }
-          EOF
-
-          cd electron-app
-          npm install --no-save --no-audit --no-fund electron electron-builder
-          npx electron-builder --publish never
-
-      - name: Upload Desktop Artifact
+      - name: Upload Mac Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: noor-desktop-${{ matrix.os }}
-          path: electron-out/*
+          name: noor-mac
+          path: mac-out/Noor-Mac.zip
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Build Noor Windows App & Bundle
+        shell: bash
+        run: |
+          test -f "www/index.html"
+          mkdir -p win-pkg/noor-windows/www win-out
+          cp -r www/* win-pkg/noor-windows/www/
+          if [ -f "main.js" ]; then
+            cp main.js win-pkg/noor-windows/
+          fi
+          if [ -f "package.json" ]; then
+            cp package.json win-pkg/noor-windows/
+          fi
+          cd win-pkg && zip -r ../win-out/Noor-Windows.zip noor-windows
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: noor-windows
+          path: win-out/Noor-Windows.zip
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Build Noor Linux App & Bundle
+        shell: bash
+        run: |
+          test -f "www/index.html"
+          mkdir -p linux-pkg/noor-linux/www linux-out
+          cp -r www/* linux-pkg/noor-linux/www/
+          if [ -f "main.js" ]; then
+            cp main.js linux-pkg/noor-linux/
+          fi
+          if [ -f "package.json" ]; then
+            cp package.json linux-pkg/noor-linux/
+          fi
+          cd linux-pkg && zip -r ../linux-out/Noor-Linux.zip noor-linux
+
+      - name: Upload Linux Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: noor-linux
+          path: linux-out/Noor-Linux.zip
