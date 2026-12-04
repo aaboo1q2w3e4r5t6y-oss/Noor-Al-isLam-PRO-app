@@ -27,28 +27,17 @@ jobs:
           distribution: "temurin"
           java-version: "21"
 
-      - name: Prepare project and Capacitor Android
+      - name: Install dependencies & sync Capacitor Android
         shell: bash
         run: |
           test -f "www/index.html"
-          if [ ! -f "package.json" ]; then
-            cat << 'EOF' > package.json
-          {
-            "name": "noor-app",
-            "version": "1.0.0",
-            "private": true
-          }
-          EOF
+          if [ -f "package.json" ]; then
+            npm install --no-audit --no-fund --legacy-peer-deps
+          else
+            npm init -y
           fi
-          npm install --no-audit --no-fund @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
-          if [ ! -f "capacitor.config.json" ] && [ ! -f "capacitor.config.ts" ]; then
-            cat << 'EOF' > capacitor.config.json
-          {
-            "appId": "com.noor.quran.tasmee",
-            "appName": "Noor",
-            "webDir": "www"
-          }
-          EOF
+          if ! node -e "require('@capacitor/android')" 2>/dev/null; then
+            npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
           fi
           if [ ! -d "android" ]; then
             npx cap add android
@@ -82,28 +71,17 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Prepare project and Capacitor iOS
+      - name: Install dependencies & sync Capacitor iOS
         shell: bash
         run: |
           test -f "www/index.html"
-          if [ ! -f "package.json" ]; then
-            cat << 'EOF' > package.json
-          {
-            "name": "noor-app",
-            "version": "1.0.0",
-            "private": true
-          }
-          EOF
+          if [ -f "package.json" ]; then
+            npm install --no-audit --no-fund --legacy-peer-deps
+          else
+            npm init -y
           fi
-          npm install --no-audit --no-fund @capacitor/core@6 @capacitor/cli@6 @capacitor/ios@6
-          if [ ! -f "capacitor.config.json" ] && [ ! -f "capacitor.config.ts" ]; then
-            cat << 'EOF' > capacitor.config.json
-          {
-            "appId": "com.noor.quran.tasmee",
-            "appName": "Noor",
-            "webDir": "www"
-          }
-          EOF
+          if ! node -e "require('@capacitor/ios')" 2>/dev/null; then
+            npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/ios
           fi
           if [ ! -d "ios" ]; then
             npx cap add ios
@@ -167,7 +145,7 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Build Noor Mac App & Bundle
+      - name: Build Noor Mac Bundle
         shell: bash
         run: |
           test -f "www/index.html"
@@ -199,19 +177,15 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Build Noor Windows App & Bundle
-        shell: bash
+      - name: Build Noor Windows Bundle
+        shell: pwsh
         run: |
-          test -f "www/index.html"
-          mkdir -p win-pkg/noor-windows/www win-out
-          cp -r www/* win-pkg/noor-windows/www/
-          if [ -f "main.js" ]; then
-            cp main.js win-pkg/noor-windows/
-          fi
-          if [ -f "package.json" ]; then
-            cp package.json win-pkg/noor-windows/
-          fi
-          cd win-pkg && zip -r ../win-out/Noor-Windows.zip noor-windows
+          if (-not (Test-Path "www/index.html")) { throw "Missing www/index.html" }
+          New-Item -ItemType Directory -Force -Path "win-pkg/noor-windows/www", "win-out" | Out-Null
+          Copy-Item -Path "www/*" -Destination "win-pkg/noor-windows/www" -Recurse -Force
+          if (Test-Path "main.js") { Copy-Item "main.js" -Destination "win-pkg/noor-windows/" -Force }
+          if (Test-Path "package.json") { Copy-Item "package.json" -Destination "win-pkg/noor-windows/" -Force }
+          Compress-Archive -Path "win-pkg/noor-windows" -DestinationPath "win-out/Noor-Windows.zip" -Force
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
@@ -231,7 +205,7 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Build Noor Linux App & Bundle
+      - name: Build Noor Linux Bundle
         shell: bash
         run: |
           test -f "www/index.html"
