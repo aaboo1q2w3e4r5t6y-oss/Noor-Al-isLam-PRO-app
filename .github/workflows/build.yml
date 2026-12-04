@@ -1,64 +1,174 @@
 name: Build All Apps
+
 on:
   push:
-    branches: [main]
+    branches: ["main"]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   android:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 21 }
-      - run: npm install
-      - run: npx cap add android && npx cap sync android
-      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
-      - uses: actions/upload-artifact@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          name: android-apk
+          node-version: "20"
+          cache: "npm"
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Install dependencies
+        run: |
+          if [ -f "package-lock.json" ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Sync Capacitor Android
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Build Android APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload Android Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: noor-android-apk
           path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore
 
   ios:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - run: npm install
-      - run: npx cap add ios && npx cap sync ios
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: |
+          if [ -f "package-lock.json" ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Sync Capacitor iOS
+        run: |
+          if [ ! -d "ios" ]; then
+            npx cap add ios
+          fi
+          npx cap sync ios
+
+      - name: Install CocoaPods
+        run: |
+          if [ -d "ios/App" ]; then
+            cd ios/App && pod install --repo-update
+          elif [ -d "ios" ]; then
+            cd ios && pod install --repo-update
+          fi
+
       - name: Build unsigned IPA
         run: |
-          cd ios/App
-          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
-            -sdk iphoneos -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
-          mkdir Payload && cp -R build/Build/Products/Release-iphoneos/App.app Payload/
-          zip -r Noor-unsigned.ipa Payload
-      - uses: actions/upload-artifact@v4
+          WORKSPACE_PATH="ios/App/App.xcworkspace"
+          if [ -d "$WORKSPACE_PATH" ]; then
+            xcodebuild -workspace "$WORKSPACE_PATH" \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath build/ios \
+              CODE_SIGN_IDENTITY="" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=NO \
+              build
+          else
+            xcodebuild -project ios/App/App.xcodeproj \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath build/ios \
+              CODE_SIGN_IDENTITY="" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=NO \
+              build
+          fi
+
+      - name: Upload iOS Build Artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: ios-ipa-unsigned
-          path: ios/App/Noor-unsigned.ipa
+          name: noor-ios-build
+          path: build/ios/Build/Products/Release-iphoneos/*
+          if-no-files-found: ignore
 
   desktop:
     strategy:
+      fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - run: npm install
-      - run: npx electron-builder --publish never
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-      - uses: actions/upload-artifact@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          name: desktop-${{ matrix.os }}
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: |
+          if [ -f "package-lock.json" ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Run Desktop Build (if configured in package.json)
+        shell: bash
+        run: |
+          if node -e "const p=require('./package.json'); process.exit(p.scripts && (p.scripts.dist || p.scripts['build:desktop'] || p.scripts.build) ? 0 : 1)"; then
+            if node -e "const p=require('./package.json'); process.exit(p.scripts && p.scripts.dist ? 0 : 1)"; then
+              npm run dist
+            elif node -e "const p=require('./package.json'); process.exit(p.scripts && p.scripts['build:desktop'] ? 0 : 1)"; then
+              npm run build:desktop
+            else
+              npm run build
+            fi
+          else
+            echo "No desktop build script found in package.json; packaging www fallback."
+            mkdir -p dist-desktop
+            cp -r www/* dist-desktop/
+          fi
+
+      - name: Upload Desktop Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: noor-desktop-${{ matrix.os }}
           path: |
-            dist/*.exe
-            dist/*.dmg
-            dist/*.AppImage
+            dist/**
+            dist-desktop/**
+            out/**
+          if-no-files-found: ignore
