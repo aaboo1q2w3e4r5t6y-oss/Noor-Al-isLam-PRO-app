@@ -1,4 +1,4 @@
-name: Build Noor Apps (APK & IPA)
+name: Build Noor Apps (All 5 Platforms)
 
 on:
   push:
@@ -125,3 +125,72 @@ jobs:
           name: Noor-iOS-IPA
           path: ipa-out/Noor-iOS.ipa
           if-no-files-found: ignore
+
+  windows:
+    name: Windows ZIP
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Package Windows bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-pkg | Out-Null
+          if (Test-Path "www") { Copy-Item -Path "www" -Destination "dist-pkg/www" -Recurse -Force }
+          if (Test-Path "main.js") { Copy-Item -Path "main.js" -Destination "dist-pkg/" -Force }
+          if (Test-Path "package.json") { Copy-Item -Path "package.json" -Destination "dist-pkg/" -Force }
+          if (Test-Path "capacitor.config.json") { Copy-Item -Path "capacitor.config.json" -Destination "dist-pkg/" -Force }
+          Compress-Archive -Path "dist-pkg/*" -DestinationPath "Noor-Windows.zip" -Force
+
+      - name: Upload Windows ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Noor-Windows-ZIP
+          path: Noor-Windows.zip
+
+  mac:
+    name: Mac ZIP
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Package Mac bundle
+        shell: bash
+        run: |
+          mkdir -p dist-pkg
+          [ -d "www" ] && cp -R www dist-pkg/
+          [ -f "main.js" ] && cp main.js dist-pkg/
+          [ -f "package.json" ] && cp package.json dist-pkg/
+          [ -f "capacitor.config.json" ] && cp capacitor.config.json dist-pkg/
+          zip -r Noor-Mac.zip dist-pkg
+
+      - name: Upload Mac ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Noor-Mac-ZIP
+          path: Noor-Mac.zip
+
+  linux:
+    name: Linux ZIP
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Package Linux bundle
+        shell: bash
+        run: |
+          mkdir -p dist-pkg
+          [ -d "www" ] && cp -R www dist-pkg/
+          [ -f "main.js" ] && cp main.js dist-pkg/
+          [ -f "package.json" ] && cp package.json dist-pkg/
+          [ -f "capacitor.config.json" ] && cp capacitor.config.json dist-pkg/
+          zip -r Noor-Linux.zip dist-pkg
+
+      - name: Upload Linux ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Noor-Linux-ZIP
+          path: Noor-Linux.zip
