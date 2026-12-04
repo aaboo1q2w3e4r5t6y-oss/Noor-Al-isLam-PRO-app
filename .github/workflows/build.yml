@@ -45,14 +45,14 @@ jobs:
 
       - name: Build Android APK
         run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug
-          mkdir -p ../../apk-out
-          APK_FILE=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          mkdir -p apk-out
+          chmod +x android/gradlew
+          (cd android && ./gradlew assembleDebug)
+          APK_FILE=$(find android -type f -name "*.apk" ! -path "*/intermediates/*" | head -n 1)
+          echo "Found APK: $APK_FILE"
           test -n "$APK_FILE"
-          cp "$APK_FILE" ../../apk-out/Noor-Android.apk
-          ls -lh ../../apk-out/Noor-Android.apk
+          cp "$APK_FILE" apk-out/Noor-Android.apk
+          ls -lh apk-out/Noor-Android.apk
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
